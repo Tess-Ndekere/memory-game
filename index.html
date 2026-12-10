@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Block Quest Memory</title>
+<style>
+  :root {
+    --bg: #14172b;
+    --panel: #1f2447;
+    --accent: #ffcc33;
+    --card-back: #3b82f6;
+    --card-front: #fef3c7;
+    --good: #22c55e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    background-image:
+      linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+    background-size: 32px 32px;
+    color: #fff;
+    font-family: "Trebuchet MS", Verdana, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+  }
+  h1 {
+    margin: 8px 0 4px;
+    font-size: clamp(1.6rem, 6vw, 2.4rem);
+    color: var(--accent);
+    text-shadow: 3px 3px 0 #b45309;
+    letter-spacing: 1px;
+  }
+  p.sub { margin: 0 0 14px; opacity: .8; text-align: center; }
+  .stats {
+    display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;
+    margin-bottom: 14px;
+  }
+  .stat {
+    background: var(--panel);
+    border: 3px solid #000;
+    border-radius: 6px;
+    padding: 8px 14px;
+    box-shadow: 3px 3px 0 #000;
+    min-width: 90px;
+    text-align: center;
+  }
+  .stat b { display: block; font-size: 1.2rem; color: var(--accent); }
+  .stat span { font-size: .75rem; opacity: .8; }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    width: min(92vw, 420px);
+  }
+  .card {
+    aspect-ratio: 1;
+    perspective: 600px;
+    cursor: pointer;
+    border: 0;
+    background: none;
+    padding: 0;
+  }
+  .inner {
+    position: relative;
+    width: 100%; height: 100%;
+    transition: transform .35s;
+    transform-style: preserve-3d;
+  }
+  .card.flipped .inner, .card.matched .inner { transform: rotateY(180deg); }
+  .face {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    border: 3px solid #000;
+    border-radius: 6px;
+    box-shadow: 3px 3px 0 #000;
+    backface-visibility: hidden;
+    font-size: clamp(1.6rem, 9vw, 2.6rem);
+  }
+  .back {
+    background: var(--card-back);
+    background-image:
+      linear-gradient(135deg, rgba(255,255,255,.25) 25%, transparent 25%),
+      linear-gradient(225deg, rgba(255,255,255,.25) 25%, transparent 25%);
+    background-size: 20px 20px;
+    color: #fff;
+    font-weight: bold;
+  }
+  .front {
+    background: var(--card-front);
+    transform: rotateY(180deg);
+  }
+  .card.matched .front { background: #bbf7d0; border-color: #166534; }
+  button.action {
+    margin-top: 18px;
+    padding: 12px 26px;
+    font-size: 1rem;
+    font-weight: bold;
+    background: var(--accent);
+    color: #000;
+    border: 3px solid #000;
+    border-radius: 6px;
+    box-shadow: 3px 3px 0 #000;
+    cursor: pointer;
+  }
+  button.action:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #000; }
+  #win {
+    display: none;
+    margin-top: 14px;
+    background: var(--good);
+    color: #000;
+    border: 3px solid #000;
+    border-radius: 6px;
+    padding: 12px 18px;
+    font-weight: bold;
+    text-align: center;
+    box-shadow: 3px 3px 0 #000;
+  }
+</style>
+</head>
+<body>
+  <h1>Block Quest Memory</h1>
+  <p class="sub">Find all the matching pairs of loot!</p>
+
+  <div class="stats">
+    <div class="stat"><b id="moves">0</b><span>Moves</span></div>
+    <div class="stat"><b id="time">0s</b><span>Time</span></div>
+    <div class="stat"><b id="best">-</b><span>Best moves</span></div>
+  </div>
+
+  <div id="board"></div>
+  <div id="win"></div>
+  <button class="action" id="restart">New Game</button>
+
+<script>
+  var ITEMS = ["🧱", "🗡️", "🛡️", "💎", "🐉", "🏰", "🪙", "🚀"];
+  var board = document.getElementById("board");
+  var movesEl = document.getElementById("moves");
+  var timeEl = document.getElementById("time");
+  var bestEl = document.getElementById("best");
+  var winEl = document.getElementById("win");
+
+  var first = null, second = null, lock = false;
+  var moves = 0, matches = 0, seconds = 0, timer = null;
+
+  function loadBest() {
+    try { return parseInt(localStorage.getItem("blockQuestBest"), 10) || null; }
+    catch (e) { return null; }
+  }
+  function saveBest(v) {
+    try { localStorage.setItem("blockQuestBest", String(v)); } catch (e) {}
+  }
+  function showBest() {
+    var b = loadBest();
+    bestEl.textContent = b ? b : "-";
+  }
+
+  function shuffle(arr) {
+    for (var i = arr.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  }
+
+  function startTimer() {
+    if (timer) return;
+    timer = setInterval(function () {
+      seconds++;
+      timeEl.textContent = seconds + "s";
+    }, 1000);
+  }
+
+  function newGame() {
+    clearInterval(timer);
+    timer = null;
+    first = second = null;
+    lock = false;
+    moves = 0; matches = 0; seconds = 0;
+    movesEl.textContent = "0";
+    timeEl.textContent = "0s";
+    winEl.style.display = "none";
+    showBest();
+
+    var deck = shuffle(ITEMS.concat(ITEMS));
+    board.innerHTML = "";
+    deck.forEach(function (item) {
+      var card = document.createElement("button");
+      card.className = "card";
+      card.setAttribute("aria-label", "Hidden card");
+      card.dataset.item = item;
+      card.innerHTML =
+        '<div class="inner">' +
+        '<div class="face back">?</div>' +
+        '<div class="face front">' + item + '</div>' +
+        '</div>';
+      card.addEventListener("click", function () { flip(card); });
+      board.appendChild(card);
+    });
+  }
+
+  function flip(card) {
+    if (lock) return;
+    if (card.classList.contains("flipped") || card.classList.contains("matched")) return;
+
+    startTimer();
+    card.classList.add("flipped");
+
+    if (!first) { first = card; return; }
+
+    second = card;
+    moves++;
+    movesEl.textContent = moves;
+    lock = true;
+
+    if (first.dataset.item === second.dataset.item) {
+      first.classList.add("matched");
+      second.classList.add("matched");
+      matches++;
+      reset();
+      if (matches === ITEMS.length) win();
+    } else {
+      setTimeout(function () {
+        first.classList.remove("flipped");
+        second.classList.remove("flipped");
+        reset();
+      }, 800);
+    }
+  }
+
+  function reset() {
+    first = null; second = null; lock = false;
+  }
+
+  function win() {
+    clearInterval(timer);
+    timer = null;
+    var best = loadBest();
+    var msg = "You found all the loot in " + moves + " moves and " + seconds + " seconds!";
+    if (!best || moves < best) {
+      saveBest(moves);
+      msg += " New best score!";
+      showBest();
+    }
+    winEl.textContent = msg;
+    winEl.style.display = "block";
+  }
+
+  document.getElementById("restart").addEventListener("click", newGame);
+  newGame();
+</script>
+</body>
+</html>
